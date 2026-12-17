@@ -642,6 +642,13 @@ function toast(msg) {
 function renderDates() {
   var box = document.getElementById('dates');
   if (!state.sundays.length) {
+    if (state.loading) {
+      box.innerHTML = '<div class="skeleton" style="width:78px;height:74px;flex:0 0 auto"></div>' +
+        '<div class="skeleton" style="width:78px;height:74px;flex:0 0 auto"></div>' +
+        '<div class="skeleton" style="width:78px;height:74px;flex:0 0 auto"></div>';
+      document.getElementById('dateHint').textContent = '';
+      return;
+    }
     box.innerHTML = '<div class="empty" style="width:100%">예약할 주일이 없습니다.</div>';
     document.getElementById('dateHint').textContent = '';
     return;
@@ -956,6 +963,14 @@ document.getElementById('adminList').addEventListener('click', function (e) {
   send({ api: 'cancel', id: id, pin: state.adminPin }).then(function (data) {
     if (!data || !data.ok) throw new Error((data && data.error) || '취소하지 못했습니다.');
     toast('예약을 취소했습니다.');
+    // 관리자가 이 화면에서 방금 한 예약을 취소했다면 완료 카드도 내린다.
+    if (state.lastBooking && state.lastBooking.Id === id) {
+      state.lastBooking = null;
+      document.getElementById('doneBox').classList.remove('on');
+      document.getElementById('stepForm').style.display = '';
+      document.getElementById('stepDate').style.display = '';
+      document.getElementById('stepSlot').style.display = '';
+    }
     loadAdmin();
     loadList();
   }).catch(function () {
