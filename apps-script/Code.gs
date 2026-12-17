@@ -15,8 +15,9 @@
  * 날짜는 주일(일요일)만 받는다. YYYY-MM-DD.
  * 시간대는 09:30 / 10:30 / 11:30 (Settings 의 slots 로 바꿀 수 있다).
  * 예약은 Settings 의 start_date(첫 예약 주일, 기본 2027-01-03) 이후이면서
- * min_days_ahead(기본 14일) 뒤의 주일만 받는다.
- * 새 예약이 들어오면 Settings.notify_email 로 알림 메일을 보낸다(메일 실패는 예약에 영향을 주지 않는다).
+ * min_days_ahead(기본 7일 = 1주) 뒤의 주일만 받는다.
+ * 새 예약이 들어오거나 예약이 취소되면 Settings.notify_email 로 알림 메일을 보낸다
+ * (메일 실패는 예약·취소에 영향을 주지 않는다).
  */
 
 var TZ = 'America/New_York';
@@ -29,7 +30,7 @@ var SUNDAY_COUNT = 8;               // 공개 목록에 보여 주는 주일 수
 var DEFAULT_ADMIN_PIN = 'ADMIN_PIN_HERE';
 var DEFAULT_BOOKING_PIN = '0000';
 var DEFAULT_MAX_PER_SLOT = '1';     // '0' 이면 시간대당 인원 제한 없음
-var DEFAULT_MIN_DAYS_AHEAD = '14';  // 오늘로부터 최소 이만큼(일) 뒤 주일부터 예약 가능
+var DEFAULT_MIN_DAYS_AHEAD = '7';   // 오늘로부터 최소 이만큼(일) 뒤 주일부터 예약 가능 (7 = 1주)
 var DEFAULT_START_DATE = '2027-01-03'; // 가장 이른 예약 주일(YYYY-MM-DD)
 var DEFAULT_NOTIFY_EMAIL = 'NOTIFY_EMAIL_HERE'; // 새 예약 알림을 받을 주소(비우면 메일 안 보냄)
 
@@ -174,7 +175,7 @@ function book_(params) {
   if (date < earliest) {
     return {
       ok: false,
-      error: '최소 ' + conf.minDaysAhead + '일(2주) 전에 예약해야 합니다. 가장 가까운 주일은 ' +
+      error: '최소 ' + conf.minDaysAhead + '일(' + aheadLabel_(conf.minDaysAhead) + ') 전에 예약해야 합니다. 가장 가까운 주일은 ' +
         koreanDate_(nextSundayOnOrAfter_(earliest)) + '입니다.'
     };
   }
@@ -266,6 +267,36 @@ function notifyNewBooking_(conf, b) {
   }
 }
 
+/* ─────────────────────────  취소 알림 메일  ───────────────────────── */
+
+/** 취소된 예약을 Settings.notify_email 로 알린다. 어떤 오류가 나도 취소 자체는 건드리지 않는다. */
+function notifyCancellation_(conf, b) {
+  var to = String(conf && conf.notifyEmail || '').trim();
+  if (!to) return false;
+  try {
+    var when = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+    var subject = '[당신을 위한 복음 G4U] 예약 취소 - ' + b.name + ' (' + b.date + ' ' + b.timeSlot + ')';
+    var body = [
+      '예약이 취소되었습니다.',
+      '',
+      '날짜: ' + koreanDate_(b.date) + ' (주일)',
+      '시간: ' + b.timeSlot,
+      '이름: ' + b.name,
+      '전화번호: ' + b.phone,
+      '세례 여부: ' + b.baptized,
+      '예약번호: ' + b.id,
+      '취소 구분: ' + (b.admin ? '관리자 취소' : '신청자 취소'),
+      '취소 시각: ' + when
+    ].join('\n');
+    MailApp.sendEmail(to, subject, body);
+    console.log('취소 알림 메일 발송: ' + to + ' / ' + b.id + ' / ' + (b.admin ? 'admin' : 'user'));
+    return true;
+  } catch (err) {
+    console.log('취소 알림 메일 실패: ' + errText_(err));
+    return false;
+  }
+}
+
 /* ─────────────────────────  취소  ───────────────────────── */
 
 function cancel_(params) {
@@ -298,6 +329,13 @@ function cancel_(params) {
     }
 
     sheet.deleteRow(target.rowIndex);
+
+    // 취소는 이미 반영됐다. 알림 메일이 실패해도 취소는 그대로 둔다.
+    notifyCancellation_(conf, {
+      id: target.id, date: target.date, timeSlot: target.timeSlot, name: target.name,
+      phone: target.phone, baptized: target.baptized, admin: isAdmin
+    });
+
     return { ok: true, id: id, name: target.name, admin: isAdmin };
   } finally {
     try { lock.releaseLock(); } catch (e2) {}
@@ -604,6 +642,13 @@ function koreanDate_(dateStr) {
   var p = ymdParts_(dateStr);
   if (!p) return String(dateStr || '');
   return p.y + '년 ' + p.m + '월 ' + p.d + '일';
+}
+
+/** 1 → '1일', 7 → '1주', 14 → '2주' */
+function aheadLabel_(days) {
+  var n = parseInt(days, 10);
+  if (isNaN(n) || n <= 0) return '';
+  return (n % 7 === 0) ? (n / 7) + '주' : n + '일';
 }
 
 function compareRows_(a, b) {
