@@ -89,6 +89,11 @@
     display:flex;gap:8px;align-items:baseline;
   }
   .hero .verse b{font-weight:700;letter-spacing:.02em;}
+  .hero .notice{
+    display:inline-block;margin-top:10px;padding:5px 11px;border-radius:999px;
+    font-size:11.5px;font-weight:700;letter-spacing:.01em;
+    color:#f6e3bd;background:rgba(185,146,74,.20);border:1px solid rgba(246,227,189,.32);
+  }
 
   /* ── 카드 · 단계 ── */
   .card{
@@ -306,6 +311,7 @@
     </div>
     <h1>당신을 위한 복음<span class="g4u">G4U</span></h1>
     <p>주일 예배 후, 복음을 함께 나누는 시간입니다.<br>원하시는 주일과 시간을 선택해 주세요.</p>
+    <div class="notice" id="ruleNotice">2027년 1월 3일 주일부터 · 최소 2주 전까지 예약 가능</div>
     <div class="verse"><b>롬 1:16</b><span>“이는 내가 복음을 부끄러워하지 아니함이니”</span></div>
   </header>
 
@@ -456,6 +462,8 @@ var state = {
   slots: ['09:30', '10:30', '11:30'],
   availability: [],
   maxPerSlot: 1,
+  minDaysAhead: 14,
+  startDate: '2027-01-03',
   selectedDate: '',
   selectedSlot: '',
   baptized: '',
@@ -571,7 +579,12 @@ function loadList() {
 
 function applyList(data) {
   state.today = data.today || state.today;
-  state.sundays = data.sundays || [];
+  if (typeof data.minDaysAhead === 'number') state.minDaysAhead = data.minDaysAhead;
+  if (data.startDate) state.startDate = data.startDate;
+  var list = (data.sundays && data.sundays.length) ? data.sundays : buildSundays(8);
+  var earliest = earliestBookableDate();
+  // 서버가 오래된 주일을 보내 와도 최소 2주·시작일 규칙을 화면에서도 다시 막는다.
+  state.sundays = list.filter(function (d) { return !earliest || d >= earliest; });
   state.slots = data.slots || state.slots;
   state.availability = data.availability || [];
   state.maxPerSlot = (typeof data.maxPerSlot === 'number') ? data.maxPerSlot : 1;
@@ -586,6 +599,63 @@ function applyList(data) {
 
   renderDates();
   renderSlots();
+  updateRuleNotice();
+}
+
+/* ── 예약 가능 범위(서버와 같은 규칙) ── */
+
+function todayLocalStr() {
+  var d = new Date();
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+function isoOfUtc(d) {
+  return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+}
+
+/** 오늘 + 최소일수 와 시작일 중 더 늦은 날짜 */
+function earliestBookableDate() {
+  var base = ymdParts(state.today || todayLocalStr());
+  if (!base) return state.startDate || '';
+  var d = new Date(Date.UTC(base.y, base.m - 1, base.d));
+  d.setUTCDate(d.getUTCDate() + Math.max(0, state.minDaysAhead || 0));
+  var byDays = isoOfUtc(d);
+  return (state.startDate && state.startDate > byDays) ? state.startDate : byDays;
+}
+
+/** 서버 목록을 못 받았을 때 쓰는 주일 계산(서버와 같은 규칙) */
+function buildSundays(n) {
+  var first = earliestBookableDate();
+  var p = ymdParts(first);
+  if (!p) return [];
+  var d = new Date(Date.UTC(p.y, p.m - 1, p.d));
+  d.setUTCDate(d.getUTCDate() + ((7 - d.getUTCDay()) % 7));
+  var out = [];
+  for (var i = 0; i < (n || 8); i++) {
+    out.push(isoOfUtc(d));
+    d.setUTCDate(d.getUTCDate() + 7);
+  }
+  return out;
+}
+
+function koreanDate(s) {
+  var p = ymdParts(s);
+  if (!p) return String(s || '');
+  return p.y + '년 ' + p.m + '월 ' + p.d + '일';
+}
+
+function updateRuleNotice() {
+  var el = document.getElementById('ruleNotice');
+  if (!el) return;
+  var parts = [];
+  if (state.startDate) parts.push(koreanDate(state.startDate) + ' 주일부터');
+  if (state.minDaysAhead > 0) {
+    parts.push(state.minDaysAhead % 7 === 0
+      ? '최소 ' + (state.minDaysAhead / 7) + '주 전에 예약'
+      : '최소 ' + state.minDaysAhead + '일 전에 예약');
+  }
+  el.textContent = parts.join(' · ');
+  el.style.display = parts.length ? '' : 'none';
 }
 
 function slotInfo(date, slot) {
@@ -649,14 +719,14 @@ function renderDates() {
       document.getElementById('dateHint').textContent = '';
       return;
     }
-    box.innerHTML = '<div class="empty" style="width:100%">예약할 주일이 없습니다.</div>';
+    box.innerHTML = '<div class="empty" style="width:100%">지금은 예약할 주일이 없습니다.</div>';
     document.getElementById('dateHint').textContent = '';
     return;
   }
   var firstDate = state.sundays[0];
   box.innerHTML = state.sundays.map(function (d, i) {
     var p = ymdParts(d);
-    var tag = i === 0 ? '이번 주' : (p && p.m === 1 && p.d <= 7 ? '새해' : '');
+    var tag = (p && p.m === 1 && p.d <= 7) ? '새해' : (i === 0 ? '가장 빠른 주일' : '');
     var on = (d === state.selectedDate) ? ' on' : '';
     return '<button type="button" class="date' + on + '" data-d="' + d + '" aria-pressed="' + (d === state.selectedDate) + '">' +
       '<span class="m">' + (p ? p.m + '월' : '') + '</span>' +
@@ -755,6 +825,13 @@ function submitBooking() {
   var pin = document.getElementById('fPin').value.trim();
 
   if (!state.selectedDate) { toast('주일을 선택해 주세요.'); scrollTo_('stepDate'); return; }
+  var earliest = earliestBookableDate();
+  if (earliest && state.selectedDate < earliest) {
+    toast('최소 ' + (state.minDaysAhead || 14) + '일 전에 예약해야 합니다. ' +
+      (state.sundays[0] ? koreanDate(state.sundays[0]) + '부터' : '') + ' 예약할 수 있습니다.');
+    loadList();
+    return;
+  }
   if (!state.selectedSlot) { toast('시간을 선택해 주세요.'); scrollTo_('stepSlot'); return; }
   if (slotInfo(state.selectedDate, state.selectedSlot).full) { toast('이미 예약된 시간입니다.'); loadList(); return; }
   if (!name) { toast('이름을 입력해 주세요.'); document.getElementById('fName').focus(); return; }

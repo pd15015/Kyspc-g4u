@@ -3,7 +3,7 @@
  *
  * 시트
  *  - Bookings : Id | Date | TimeSlot | Name | Phone | Baptized | Pin | CreatedAt
- *  - Settings : key | value   (admin_pin, max_per_slot, slots)
+ *  - Settings : key | value   (admin_pin, max_per_slot, slots, min_days_ahead, start_date, notify_email)
  *
  * API (GET · POST 모두 지원, GET 에 callback=함수명 을 주면 JSONP)
  *  - ?api=list                       → 공개 시간대 현황 (Date·TimeSlot·count·full 만. Phone·Baptized 는 절대 넣지 않는다)
@@ -14,6 +14,9 @@
  *
  * 날짜는 주일(일요일)만 받는다. YYYY-MM-DD.
  * 시간대는 09:30 / 10:30 / 11:30 (Settings 의 slots 로 바꿀 수 있다).
+ * 예약은 Settings 의 start_date(첫 예약 주일, 기본 2027-01-03) 이후이면서
+ * min_days_ahead(기본 14일) 뒤의 주일만 받는다.
+ * 새 예약이 들어오면 Settings.notify_email 로 알림 메일을 보낸다(메일 실패는 예약에 영향을 주지 않는다).
  */
 
 var TZ = 'America/New_York';
@@ -26,6 +29,9 @@ var SUNDAY_COUNT = 8;               // 공개 목록에 보여 주는 주일 수
 var DEFAULT_ADMIN_PIN = 'ADMIN_PIN_HERE';
 var DEFAULT_BOOKING_PIN = '0000';
 var DEFAULT_MAX_PER_SLOT = '1';     // '0' 이면 시간대당 인원 제한 없음
+var DEFAULT_MIN_DAYS_AHEAD = '14';  // 오늘로부터 최소 이만큼(일) 뒤 주일부터 예약 가능
+var DEFAULT_START_DATE = '2027-01-03'; // 가장 이른 예약 주일(YYYY-MM-DD)
+var DEFAULT_NOTIFY_EMAIL = 'NOTIFY_EMAIL_HERE'; // 새 예약 알림을 받을 주소(비우면 메일 안 보냄)
 
 /* ─────────────────────────  웹앱 진입점  ───────────────────────── */
 
@@ -83,7 +89,7 @@ function route_(params) {
 function list_(params) {
   var conf = readConfig_();
   var rows = readBookings_(getBookingsSheet_());
-  var sundays = upcomingSundays_(SUNDAY_COUNT);
+  var sundays = upcomingSundays_(SUNDAY_COUNT, conf);
 
   var counts = {};
   for (var i = 0; i < rows.length; i++) {
@@ -111,6 +117,9 @@ function list_(params) {
     sundays: sundays,
     maxPerSlot: conf.maxPerSlot,
     unlimited: conf.maxPerSlot <= 0,
+    minDaysAhead: conf.minDaysAhead,
+    startDate: conf.startDate,
+    firstBookable: sundays.length ? sundays[0] : nextSundayOnOrAfter_(earliestBookable_(conf)),
     availability: availability,
     serverTime: Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm')
   };
@@ -158,6 +167,17 @@ function book_(params) {
   if (!date) return { ok: false, error: '날짜를 선택해 주세요.' };
   if (!isSunday_(date)) return { ok: false, error: '주일(일요일) 날짜만 예약할 수 있습니다.' };
   if (date < localToday_()) return { ok: false, error: '지난 날짜는 예약할 수 없습니다.' };
+  if (conf.startDate && date < conf.startDate) {
+    return { ok: false, error: '예약은 ' + koreanDate_(conf.startDate) + ' 주일부터 시작합니다.' };
+  }
+  var earliest = earliestBookable_(conf);
+  if (date < earliest) {
+    return {
+      ok: false,
+      error: '최소 ' + conf.minDaysAhead + '일(2주) 전에 예약해야 합니다. 가장 가까운 주일은 ' +
+        koreanDate_(nextSundayOnOrAfter_(earliest)) + '입니다.'
+    };
+  }
   if (conf.slots.indexOf(timeSlot) < 0) return { ok: false, error: '시간대를 선택해 주세요.' };
   if (!name) return { ok: false, error: '이름을 입력해 주세요.' };
   if (name.length > 60) name = name.substring(0, 60);
@@ -196,6 +216,12 @@ function book_(params) {
     sheet.getRange(nextRow, 1, 1, BOOKING_HEADERS.length)
       .setValues([[id, date, timeSlot, name, phone, baptized, pin, createdAt]]);
 
+    // 예약은 이미 저장됐다. 알림 메일이 실패해도 예약은 그대로 둔다.
+    notifyNewBooking_(conf, {
+      id: id, date: date, timeSlot: timeSlot, name: name,
+      phone: phone, baptized: baptized, createdAt: createdAt
+    });
+
     return {
       ok: true,
       id: id,
@@ -209,6 +235,32 @@ function book_(params) {
     };
   } finally {
     try { lock.releaseLock(); } catch (e2) {}
+  }
+}
+
+/* ─────────────────────────  예약 알림 메일  ───────────────────────── */
+
+/** 새 예약을 Settings.notify_email 로 알린다. 어떤 오류가 나도 예약 자체는 건드리지 않는다. */
+function notifyNewBooking_(conf, b) {
+  var to = String(conf && conf.notifyEmail || '').trim();
+  if (!to) return false;
+  try {
+    var subject = '[당신을 위한 복음 G4U] 새 예약 - ' + b.name + ' (' + b.date + ' ' + b.timeSlot + ')';
+    var body = [
+      '새 예약이 접수되었습니다.',
+      '',
+      '날짜: ' + koreanDate_(b.date) + ' (주일)',
+      '시간: ' + b.timeSlot,
+      '이름: ' + b.name,
+      '전화번호: ' + b.phone,
+      '세례 여부: ' + b.baptized,
+      '예약번호: ' + b.id,
+      '접수 시각: ' + b.createdAt
+    ].join('\n');
+    MailApp.sendEmail(to, subject, body);
+    return true;
+  } catch (err) {
+    return false;
   }
 }
 
@@ -377,7 +429,44 @@ function readConfig_() {
     changed = true;
   }
 
-  return { adminPin: adminPin, maxPerSlot: maxPerSlot, slots: slots, changed: changed };
+  var minRaw = String(map['min_days_ahead'] === undefined || map['min_days_ahead'] === null ? '' : map['min_days_ahead']).trim();
+  var minDaysAhead;
+  if (!minRaw) {
+    minDaysAhead = parseInt(DEFAULT_MIN_DAYS_AHEAD, 10);
+    setSetting_(sheet, 'min_days_ahead', DEFAULT_MIN_DAYS_AHEAD);
+    changed = true;
+  } else {
+    minDaysAhead = parseInt(minRaw, 10);
+    if (isNaN(minDaysAhead) || minDaysAhead < 0) {
+      minDaysAhead = parseInt(DEFAULT_MIN_DAYS_AHEAD, 10);
+      setSetting_(sheet, 'min_days_ahead', DEFAULT_MIN_DAYS_AHEAD);
+      changed = true;
+    }
+  }
+
+  var startDate = normDate_(map['start_date']);
+  if (!startDate) {
+    startDate = DEFAULT_START_DATE;
+    setSetting_(sheet, 'start_date', DEFAULT_START_DATE);
+    changed = true;
+  }
+
+  var notifyEmail = String(map['notify_email'] === undefined || map['notify_email'] === null ? '' : map['notify_email']).trim();
+  if (!notifyEmail) {
+    notifyEmail = DEFAULT_NOTIFY_EMAIL;
+    setSetting_(sheet, 'notify_email', DEFAULT_NOTIFY_EMAIL);
+    changed = true;
+  }
+
+  return {
+    adminPin: adminPin,
+    maxPerSlot: maxPerSlot,
+    slots: slots,
+    minDaysAhead: minDaysAhead,
+    startDate: startDate,
+    notifyEmail: notifyEmail,
+    changed: changed
+  };
 }
 
 function setSetting_(sheet, key, value) {
@@ -473,19 +562,46 @@ function isSunday_(dateStr) {
   return new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay() === 0;
 }
 
-/** 오늘(주일이면 오늘 포함)부터 n개의 주일 */
-function upcomingSundays_(n) {
-  var p = ymdParts_(localToday_());
-  if (!p) return [];
-  var d = new Date(Date.UTC(p.y, p.m - 1, p.d));
-  var add = (7 - d.getUTCDay()) % 7;
-  d.setUTCDate(d.getUTCDate() + add);
+/** 예약 가능한 첫 날짜부터 n개의 주일 */
+function upcomingSundays_(n, conf) {
+  conf = conf || readConfig_();
   var out = [];
+  var first = nextSundayOnOrAfter_(earliestBookable_(conf));
+  var p = ymdParts_(first);
+  if (!p) return out;
+  var d = new Date(Date.UTC(p.y, p.m - 1, p.d));
   for (var i = 0; i < n; i++) {
     out.push(fmtUtc_(d));
     d.setUTCDate(d.getUTCDate() + 7);
   }
   return out;
+}
+
+/** 오늘(America/New_York) + min_days_ahead 와 start_date 중 더 늦은 날짜 */
+function earliestBookable_(conf) {
+  conf = conf || readConfig_();
+  var p = ymdParts_(localToday_());
+  if (!p) return conf.startDate || '';
+  var d = new Date(Date.UTC(p.y, p.m - 1, p.d));
+  d.setUTCDate(d.getUTCDate() + Math.max(0, conf.minDaysAhead || 0));
+  var byDays = fmtUtc_(d);
+  return (conf.startDate && conf.startDate > byDays) ? conf.startDate : byDays;
+}
+
+/** 그 날짜(같은 날 포함) 이후 첫 주일 */
+function nextSundayOnOrAfter_(dateStr) {
+  var p = ymdParts_(dateStr);
+  if (!p) return '';
+  var d = new Date(Date.UTC(p.y, p.m - 1, p.d));
+  d.setUTCDate(d.getUTCDate() + ((7 - d.getUTCDay()) % 7));
+  return fmtUtc_(d);
+}
+
+/** '2027-01-03' → '2027년 1월 3일' */
+function koreanDate_(dateStr) {
+  var p = ymdParts_(dateStr);
+  if (!p) return String(dateStr || '');
+  return p.y + '년 ' + p.m + '월 ' + p.d + '일';
 }
 
 function compareRows_(a, b) {
@@ -512,7 +628,10 @@ function setup() {
     slots: conf.slots,
     adminPin: conf.adminPin,
     maxPerSlot: conf.maxPerSlot,
-    sundays: upcomingSundays_(SUNDAY_COUNT),
+    minDaysAhead: conf.minDaysAhead,
+    startDate: conf.startDate,
+    notifyEmail: conf.notifyEmail,
+    sundays: upcomingSundays_(SUNDAY_COUNT, conf),
     bookings: readBookings_(sheet).length
   };
   Logger.log(JSON.stringify(info, null, 2));
