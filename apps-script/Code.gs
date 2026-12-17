@@ -258,8 +258,10 @@ function notifyNewBooking_(conf, b) {
       '접수 시각: ' + b.createdAt
     ].join('\n');
     MailApp.sendEmail(to, subject, body);
+    console.log('알림 메일 발송: ' + to + ' / ' + b.id);
     return true;
   } catch (err) {
+    console.log('알림 메일 실패: ' + errText_(err));
     return false;
   }
 }
