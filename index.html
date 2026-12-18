@@ -62,14 +62,13 @@
     background:radial-gradient(circle, rgba(255,255,255,.10), transparent 65%);
     transform:rotate(12deg);pointer-events:none;
   }
-  .brand{display:flex;align-items:center;gap:11px;margin-bottom:18px;}
-  .mark{
-    width:44px;height:44px;border-radius:14px;flex:0 0 auto;
-    display:flex;align-items:center;justify-content:center;
-    background:linear-gradient(150deg, rgba(185,146,74,.95), rgba(146,110,49,.95));
-    box-shadow:0 6px 18px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.35);
+  .brand{display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin-bottom:16px;}
+  .logo-badge{
+    display:inline-flex;align-items:center;justify-content:center;max-width:100%;
+    background:#fff;border-radius:16px;padding:4px;overflow:hidden;
+    box-shadow:0 10px 24px rgba(0,0,0,.26), 0 0 0 1px rgba(255,255,255,.55);
   }
-  .mark span{font-family:'Noto Serif KR',serif;font-weight:900;font-size:15px;color:#1c1305;letter-spacing:.5px;}
+  .logo-badge img{display:block;width:clamp(188px,54vw,236px);height:auto;border-radius:12px;}
   .brand-text{font-size:12.5px;letter-spacing:.06em;color:rgba(247,244,234,.72);font-weight:500;}
   .hero h1{
     font-family:'Noto Serif KR','Noto Sans KR',serif;
@@ -306,7 +305,9 @@
 
   <header class="hero">
     <div class="brand">
-      <div class="mark" aria-hidden="true"><span>G4U</span></div>
+      <div class="logo-badge">
+        <img src="assets/g4u-logo.png" alt="당신을 위한 복음 G4you 로고" width="788" height="292">
+      </div>
       <div class="brand-text">코이노스영생장로교회 · KYSPC</div>
     </div>
     <h1>당신을 위한 복음<span class="g4u">G4U</span></h1>
